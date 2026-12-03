@@ -2,8 +2,6 @@
 
 Research code for [GlossySurfels: Glossy Reflection with Gaussian Surfels](https://doi.org/10.1145/3767308.3835755), ACM Multimedia 2026. GlossySurfels initializes geometry with per-primitive shading, then jointly optimizes geometry, material, and lighting with deferred mirror-direction ray tracing.
 
-The original launchers (`run_re.py`, `run_mesh.py`, and `run_ablation.py`) and visualization scripts are included. Some contain hard-coded AutoDL paths that need to be adapted to your machine. Use the commands below for a fresh installation.
-
 ## Install on Linux
 
 The reference setup is Ubuntu 22.04 with Python 3.10, an NVIDIA GPU and a compatible driver, GCC/G++ 11, and the CUDA 12.6 toolkit including `nvcc` and `bin2c`. The pinned setup below is provided for reproduction. A complete build and GPU run on this stack have yet to be verified for this archive.
@@ -24,7 +22,7 @@ python -m pip install --no-build-isolation 'git+https://github.com/NVlabs/nvdiff
 bash tools/install_extensions.sh
 ```
 
-The extension script builds the probe-capable tracer from `surfel_tracer_double` and checks the installed `GaussianTracer.trace` interface. The first render may also compile the cubemap kernels. Install `requirements-priors.txt` only for runs using `--load_prior`. The first such run downloads the Marigold models referenced by the code, and `GLOSSYSURFELS_PRIOR_CACHE` overrides the cache directory.
+The build script installs the probe-capable tracer from `surfel_tracer_double` and checks the `GaussianTracer.trace` interface. The first run may compile the cubemap kernels. Install [requirements-priors.txt](requirements-priors.txt) if you use `--load_prior`. That mode downloads the Marigold models on first use. Set `GLOSSYSURFELS_PRIOR_CACHE` to change where the computed priors are cached.
 
 ## Smoke test
 
@@ -32,9 +30,23 @@ The extension script builds the probe-capable tracer from `surfel_tracer_double`
 python tools/smoke_test.py --work_dir outputs/smoke
 ```
 
-This generates a small Blender-format scene, trains for three iterations across the rendering-stage transition, and renders one held-out image. It checks for the checkpoint, point cloud, image and metrics JSON. It uses no benchmark data, priors, or LPIPS weights. Add `--generate_only` to validate just the fixture generator on a CPU machine with Pillow installed. Pick a fresh output directory for each run.
+The script generates a small Blender-format scene, runs three training iterations, and checks for a checkpoint, point cloud, held-out render, and metrics JSON. Give each run a fresh output directory. Add `--generate_only` to create the example data on a machine with Pillow.
 
 ## Train and evaluate
+
+### Existing batch scripts
+
+Run these scripts from the repository root after configuring their data and checkpoint paths once. The scripts use the scene lists and options defined in their source files.
+
+```bash
+python run_ablation.py   # Batch training for the configured scenes
+python run_mesh.py       # Bell mesh extraction and Chamfer evaluation
+python run_re.py         # Luyu relighting evaluation
+```
+
+The saved commands use the original AutoDL paths. If your machine uses a different layout, edit the paths in the corresponding script before running it. The examples below show the individual entry points for a new experiment or dataset.
+
+### Data preparation
 
 For [NeRO Glossy Synthetic](https://liuyuan-pal.github.io/NeRO/), the training input uses Blender-format cameras. The [Ref-Gaussian data preparation instructions](https://github.com/LogosIntelligenceLab/ref-gaussian#dateset) link the upstream benchmarks and the `nero2blender.py` converter for the original camera files. Place the prepared scene under `data/glossy/potion_blender/` with `transforms_train.json`, `transforms_test.json`, and the image paths named by those files. A supplied `points3d.ply` is used for initialization; otherwise the loader creates one. COLMAP scenes use `sparse/0/` and `images/`.
 
@@ -53,7 +65,9 @@ python render_glossysurfels.py -s data/glossy/potion_blender -m outputs/potion \
     --eval --iteration 50000 --skip_train
 ```
 
-Render outputs and `nvs_results.json` are under `outputs/potion/test/`. LPIPS uses pretrained weights downloaded on first use. Add `--no_lpips` to skip that metric. The [real-scene schedule in the paper](https://doi.org/10.1145/3767308.3835755) uses `--iterations 20000 --volume_render_until_iter 3000 --gs_trace_iter 3000 --densify_until_iter 10000 --relocate_until_iter 10000`. The saved local real-scene configurations were from other runs and have not been matched to the paper tables.
+The render command reads the saved `cfg_args` and `point_cloud/iteration_50000/point_cloud.ply` from the model directory. It writes images under `outputs/potion/test/ours_50000/` and metrics to `outputs/potion/test/nvs_results.json`. LPIPS evaluation downloads pretrained weights on first use. Add `--no_lpips` to skip that metric.
+
+The paper's real-scene schedule uses `--iterations 20000 --volume_render_until_iter 3000 --gs_trace_iter 3000 --densify_until_iter 10000 --relocate_until_iter 10000`. These settings describe the schedule, with scene-specific options supplied separately.
 
 ### Geometry
 
@@ -64,16 +78,22 @@ python mesh_eval.py --gt data/glossy_gt/potion.ply \
     --rec outputs/potion/test_mesh/potion/tsdf_fusion.ply --n 200000
 ```
 
+The first command saves `outputs/potion/test_mesh/potion/tsdf_fusion.ply`. The second writes Chamfer distances to `tsdf_fusion.txt` next to the mesh. For checkpoint-based evaluation, match `--envmap_resolution` to the training configuration.
+
 ### Relighting
 
 Supply `corridor.exr`, `golf.exr`, and `neon.exr` in `--envmap_dir`. The source directory contains one prepared test-view directory per environment, such as `potion_corridor_blender/` with `transforms_test.json` and the ground-truth images.
 
 ```bash
-python eval_relighting_glossy.py -s data/relight_gt --envmap_dir data/envmaps \
+python eval_relighting_glossy_rot.py -s data/relight_gt --envmap_dir data/envmaps \
     -c outputs/potion/chkpnt50000.pth -e potion --envmap_resolution 128
 ```
 
-The supplied relighting scripts default to the original 90-degree yaw. The result JSON is written under `outputs/potion/test_rli/potion/`. Use checkpoints from trusted sources. Datasets, test illumination, and trained weights are obtained separately.
+The relighting script defaults to a 90-degree environment-map yaw. Set `--yaw_degrees` if your maps use a different orientation. Results are saved to `outputs/potion/test_rli/potion/relighting_results.json`. Benchmark data, test illumination, and trained weights are obtained separately.
+
+### Ablations and profiling
+
+The [component breakdown tool](tools/run_component_breakdown.py) provides `--source`, `--out_root`, and `--dry_run` to inspect its generated commands. The training options are defined in [arguments/glossysurfels.py](arguments/glossysurfels.py).
 
 ## License
 
