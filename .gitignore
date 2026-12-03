@@ -1,0 +1,14 @@
+__pycache__/
+.ipynb_checkpoints/
+*.py[cod]
+*.egg-info/
+build/
+.venv/
+data/
+output/
+outputs/
+*.pth
+*.ply
+*.so
+*.pyd
+/submodules/surfel_tracer*/include/optix/
